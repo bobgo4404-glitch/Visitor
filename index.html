@@ -1,0 +1,1304 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="description" content="기업 외부인 방문 관리 시스템 - 실명 기반 인증 및 동적 비밀번호 관리">
+    <title>Visitor Management System (Pro)</title>
+
+    <!-- 1. Fonts & Icons -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- 2. Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['"Noto Sans KR"', 'sans-serif'] },
+                    colors: {
+                        brand: { 50: '#eff6ff', 100: '#dbeafe', 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8', 900: '#1e3a8a' }
+                    },
+                    animation: {
+                        'fade-in': 'fadeIn 0.5s ease-out',
+                        'slide-up': 'slideUp 0.4s ease-out'
+                    },
+                    keyframes: {
+                        fadeIn: { '0%': { opacity: '0' }, '100%': { opacity: '1' } },
+                        slideUp: { '0%': { transform: 'translateY(20px)', opacity: '0' }, '100%': { transform: 'translateY(0)', opacity: '1' } }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- 3. React, Babel, Chart.js -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone@7.23.5/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        .custom-scrollbar::-webkit-scrollbar { height: 6px; width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f1f1f1; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .loader { border: 3px solid #f3f3f3; border-radius: 50%; border-top: 3px solid #3b82f6; width: 20px; height: 20px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        .status-select { 
+            appearance: none; 
+            background-image: url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%2364748b%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E"); 
+            background-repeat: no-repeat; 
+            background-position: right 1rem center; 
+            background-size: 0.6rem auto; 
+            padding-right: 3rem !important;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        @page { size: A4 portrait; margin: 12mm; }
+        @media print {
+            body { background: #fff !important; }
+            .no-print { display: none !important; }
+            .print-report-shell {
+                width: 100% !important;
+                max-width: 100% !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            .print-report-card {
+                border: 1px solid #e2e8f0 !important;
+                border-radius: 0 !important;
+                box-shadow: none !important;
+                page-break-inside: avoid;
+            }
+            .print-report-table {
+                width: 100% !important;
+                table-layout: fixed;
+                font-size: 11px !important;
+            }
+            .print-report-table th,
+            .print-report-table td {
+                white-space: normal !important;
+                word-break: break-word;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans antialiased">
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, doc, updateDoc, deleteDoc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        const { useState, useEffect, useMemo, useRef, Component } = React;
+
+        // --- Error Boundary ---
+        class ErrorBoundary extends Component {
+            constructor(props) {
+                super(props);
+                this.state = { hasError: false, error: null };
+            }
+            static getDerivedStateFromError(error) { return { hasError: true, error }; }
+            componentDidCatch(error, errorInfo) { console.error("Uncaught error:", error, errorInfo); }
+            render() {
+                if (this.state.hasError) {
+                    return (
+                        <div className="flex flex-col items-center justify-center h-screen text-center p-5 bg-slate-50">
+                            <i className="fa-solid fa-triangle-exclamation text-4xl text-red-500 mb-4"></i>
+                            <h1 className="text-2xl font-bold mb-2">시스템 오류 발생</h1>
+                            <button onClick={() => window.location.reload()} className="bg-brand-600 text-white px-6 py-2 rounded-lg mt-4">새로고침</button>
+                        </div>
+                    );
+                }
+                return this.props.children;
+            }
+        }
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyBw6_0qNcd-M5HkuclnXl40a1DeNIMKww4",
+            authDomain: "visitors-manager.firebaseapp.com",
+            projectId: "visitors-manager",
+            storageBucket: "visitors-manager.firebasestorage.app",
+            messagingSenderId: "567674691771",
+            appId: "1:567674691771:web:8e821454236ccfcd3f899e",
+            measurementId: "G-1CFDLS81KQ"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'vms-enterprise';
+        const VISITORS_COLLECTION = `artifacts/${appId}/public/data/visitors`;
+        const SETTINGS_DOC = `artifacts/${appId}/public/data/settings/status_config`;
+        const ADMIN_DOC = `artifacts/${appId}/public/data/settings/admin_config`; // Store Admin Password Here
+
+        const getLocalISODate = () => {
+            const offset = new Date().getTimezoneOffset() * 60000;
+            return new Date(Date.now() - offset).toISOString().split('T')[0];
+        };
+
+        // --- Components ---
+        const Alert = ({ message, type }) => message ? (
+            <div className={`fixed top-4 right-4 z-[100] px-4 py-3 rounded border shadow-xl flex items-center animate-bounce ${type === 'error' ? 'bg-red-100 text-red-700 border-red-200' : 'bg-green-100 text-green-700 border-green-200'}`}>
+                <i className={`fa-solid ${type === 'error' ? 'fa-triangle-exclamation' : 'fa-circle-check'} mr-2`}></i>
+                <span className="font-medium text-sm">{message}</span>
+            </div>
+        ) : null;
+
+        const KPICard = ({ title, value, icon, color }) => (
+            <div className="bg-white p-5 rounded-xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow">
+                <div className="flex justify-between items-start">
+                    <div>
+                        <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">{title}</p>
+                        <h3 className="text-2xl font-bold text-slate-800 mt-1">{value}</h3>
+                    </div>
+                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center text-white ${color} shadow-sm`}>
+                        <i className={`fa-solid ${icon}`}></i>
+                    </div>
+                </div>
+            </div>
+        );
+
+        // --- Login Screen Component ---
+        const LoginScreen = ({ onLogin, storedAdminPw }) => {
+            const [mode, setMode] = useState(null); // 'user' | 'admin'
+            const [inputVal, setInputVal] = useState('');
+            const [error, setError] = useState('');
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if (!inputVal.trim()) {
+                    setError(mode === 'user' ? '성함을 입력해주세요.' : '비밀번호를 입력해주세요.');
+                    return;
+                }
+
+                if (mode === 'admin') {
+                    // Check against dynamic password (default 0908)
+                    if (inputVal === (storedAdminPw || '0908')) {
+                        onLogin('admin', 'Administrator');
+                    } else {
+                        setError('비밀번호가 올바르지 않습니다.');
+                    }
+                } else {
+                    // User Login: Just pass the name
+                    onLogin('user', inputVal.trim());
+                }
+            };
+
+            return (
+                <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4 relative overflow-hidden">
+                    <div className="absolute -top-24 -left-20 w-80 h-80 rounded-full bg-brand-500/20 blur-3xl"></div>
+                    <div className="absolute -bottom-24 -right-20 w-96 h-96 rounded-full bg-indigo-500/20 blur-3xl"></div>
+                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(59,130,246,0.15),transparent_45%),radial-gradient(circle_at_80%_80%,rgba(99,102,241,0.18),transparent_40%)]"></div>
+
+                    <div className="max-w-5xl w-full grid grid-cols-1 md:grid-cols-2 gap-8 items-center relative z-10">
+                        {/* Branding */}
+                        <div className="text-white space-y-6 md:pr-8 text-center md:text-left animate-slide-up">
+                            <div className="inline-flex items-center gap-3 bg-white/10 px-4 py-2 rounded-full backdrop-blur-md border border-white/15 shadow-lg shadow-brand-900/40">
+                                <i className="fa-solid fa-shield-halved text-brand-400"></i>
+                                <span className="text-sm font-medium tracking-wide">Enterprise Security</span>
+                            </div>
+                            <h1 className="text-4xl md:text-5xl font-bold leading-tight">
+                                방문자 관리 시스템 <br/>
+                                <span className="text-transparent bg-clip-text bg-gradient-to-r from-brand-300 to-indigo-300">Visitor Pro</span>
+                            </h1>
+                            <p className="text-slate-300 text-lg leading-relaxed">
+                                효율적인 출입 통제와 안전한 데이터 관리를 위한<br/>
+                                스마트 비즈니스 솔루션입니다.
+                            </p>
+                            <div className="max-w-md mx-auto md:mx-0 mt-2">
+                                <div className="h-px w-full bg-gradient-to-r from-transparent via-white/35 to-transparent mb-4"></div>
+                                <p className="text-sm text-slate-300/90 tracking-wide">
+                                    Visitor Experience Platform
+                                </p>
+                                <p className="text-xs text-slate-400 mt-1">
+                                    출입 관리, 방문 기록, 운영 리포트를 하나의 흐름으로 제공합니다.
+                                </p>
+                            </div>
+                        </div>
+
+                        {/* Login Card */}
+                        <div className="bg-white/95 rounded-3xl shadow-2xl p-8 md:p-10 animate-fade-in relative overflow-hidden min-h-[440px] flex flex-col justify-center border border-white/70">
+                            <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-brand-400 via-indigo-500 to-brand-600"></div>
+                            <div className="absolute -top-20 -right-16 w-44 h-44 rounded-full bg-brand-100/60 blur-2xl"></div>
+                            
+                            {!mode ? (
+                                <div className="space-y-6 relative z-10">
+                                    <h2 className="text-2xl font-bold text-slate-800 text-center">방문 접수를 시작하세요</h2>
+                                    <p className="text-center text-sm text-slate-500 -mt-3">담당자 성함 입력 후 방문 등록 및 조회를 진행합니다.</p>
+                                    <div className="grid gap-4">
+                                        <button onClick={() => { setMode('user'); setError(''); setInputVal(''); }} className="group p-5 rounded-2xl border border-slate-200 hover:border-brand-400 hover:bg-brand-50/70 transition-all flex items-center gap-4 text-left shadow-sm hover:shadow-md">
+                                            <div className="w-12 h-12 rounded-2xl bg-slate-100 group-hover:bg-brand-100 flex items-center justify-center text-slate-500 group-hover:text-brand-700 transition-colors">
+                                                <i className="fa-solid fa-user"></i>
+                                            </div>
+                                            <div>
+                                                <h3 className="font-bold text-slate-800 group-hover:text-brand-700">담당자 접속</h3>
+                                                <p className="text-xs text-slate-500 mt-1">성함 입력 후 본인 담당 방문객 관리</p>
+                                            </div>
+                                            <i className="fa-solid fa-arrow-right ml-auto text-slate-300 group-hover:text-brand-500"></i>
+                                        </button>
+                                    </div>
+                                    <div className="pt-1 text-right">
+                                        <button
+                                            type="button"
+                                            onClick={() => { setMode('admin'); setError(''); setInputVal(''); }}
+                                            className="text-[11px] text-slate-300 hover:text-slate-500 transition-colors inline-flex items-center gap-1"
+                                            title="관리자 접속"
+                                        >
+                                            <i className="fa-solid fa-lock text-[10px]"></i>
+                                            <span>관리자</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <form onSubmit={handleSubmit} className="space-y-6 animate-slide-up relative z-10">
+                                    <button type="button" onClick={() => { setMode(null); setError(''); }} className="text-sm text-slate-500 hover:text-slate-800 flex items-center gap-1">
+                                        <i className="fa-solid fa-arrow-left"></i> 뒤로가기
+                                    </button>
+                                    
+                                    <div className="text-center">
+                                        <div className="w-16 h-16 rounded-2xl bg-slate-100 mx-auto mb-4 flex items-center justify-center text-2xl text-slate-700 shadow-inner">
+                                            <i className={`fa-solid ${mode === 'admin' ? 'fa-key' : 'fa-id-card'}`}></i>
+                                        </div>
+                                        <h2 className="text-2xl font-bold text-slate-800">{mode === 'admin' ? '관리자 인증' : '담당자 확인'}</h2>
+                                        <p className="text-sm text-slate-500 mt-2">
+                                            {mode === 'admin' ? '관리자 비밀번호를 입력해주세요.' : '본인 확인을 위해 성함을 입력해주세요.'}
+                                        </p>
+                                    </div>
+
+                                    <div className="space-y-2">
+                                        <input 
+                                            type={mode === 'admin' ? "password" : "text"} 
+                                            className="w-full px-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-slate-800 transition-all text-center text-lg placeholder:text-slate-300 bg-slate-50 focus:bg-white" 
+                                            placeholder={mode === 'admin' ? "Password" : "예: 홍길동"}
+                                            value={inputVal}
+                                            onChange={(e) => setInputVal(e.target.value)}
+                                            autoFocus
+                                        />
+                                    </div>
+
+                                    {error && <p className="text-red-500 text-sm text-center font-bold bg-red-50 py-2 rounded-lg">{error}</p>}
+
+                                    <button type="submit" className={`w-full text-white font-bold py-4 rounded-xl shadow-lg transition-all active:scale-[0.99] ${mode === 'admin' ? 'bg-slate-900 hover:bg-black' : 'bg-brand-600 hover:bg-brand-700'}`}>
+                                        {mode === 'admin' ? '로그인' : '접속하기'}
+                                    </button>
+                                </form>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+
+        // --- Main App Component ---
+        const App = () => {
+            const [user, setUser] = useState(null); // Firebase User
+            const [currentHost, setCurrentHost] = useState(''); // "Name" based user
+            const [authStep, setAuthStep] = useState('login'); 
+            const [isAdmin, setIsAdmin] = useState(false);
+            const [adminConfig, setAdminConfig] = useState({ password: '0908' });
+
+            const [activeTab, setActiveTab] = useState('dashboard');
+            const [rawVisitors, setRawVisitors] = useState([]);
+            const [statuses, setStatuses] = useState(['방문대기', '방문중', '방문완료']);
+            const [loading, setLoading] = useState(true);
+            const [alert, setAlert] = useState({ message: '', type: '' });
+
+            // Filters
+            const [dbFilter, setDbFilter] = useState({
+                year: new Date().getFullYear().toString(),
+                month: (new Date().getMonth() + 1).toString().padStart(2, '0')
+            });
+            const [mgFilter, setMgFilter] = useState({ year: 'All', month: 'All', day: 'All', status: 'All', search: '' });
+            const [calendarFilter, setCalendarFilter] = useState({
+                year: new Date().getFullYear().toString(),
+                month: (new Date().getMonth() + 1).toString().padStart(2, '0')
+            });
+
+            // Pagination & Modal
+            const [currentPage, setCurrentPage] = useState(1);
+            const itemsPerPage = 8;
+            const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+            const [editingVisitor, setEditingVisitor] = useState(null);
+            const chartRefs = useRef({});
+
+            // 1. Initial Auth Check & Data Sync
+            useEffect(() => {
+                const init = async () => {
+                    await signInAnonymously(auth);
+                    onAuthStateChanged(auth, (u) => {
+                        setUser(u);
+                        if (u) fetchData();
+                    });
+                };
+                init();
+            }, []);
+
+            // 2. Login Handler (Name Based)
+            const handleLogin = (mode, name) => {
+                setIsAdmin(mode === 'admin');
+                setCurrentHost(name); // Set the "Host Name" context
+                setAuthStep('app');
+                setActiveTab('dashboard'); 
+            };
+
+            const handleLogout = () => {
+                setAuthStep('login');
+                setIsAdmin(false);
+                setCurrentHost('');
+            };
+
+            useEffect(() => {
+                const adminOnlyTabs = ['calendar', 'alerts', 'reports', 'dataTools', 'settings'];
+                if (!isAdmin && adminOnlyTabs.includes(activeTab)) {
+                    setActiveTab('dashboard');
+                }
+            }, [isAdmin, activeTab]);
+
+            // 3. Fetch Data
+            const fetchData = () => {
+                const q = query(collection(db, VISITORS_COLLECTION), orderBy("createdAt", "desc"));
+                onSnapshot(q, (snap) => {
+                    const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    setRawVisitors(docs); 
+                    setLoading(false);
+                });
+                onSnapshot(doc(db, SETTINGS_DOC), (docSnap) => {
+                    if (docSnap.exists()) setStatuses(docSnap.data().list || []);
+                    else setDoc(doc(db, SETTINGS_DOC), { list: ['방문대기', '방문중', '방문완료'] });
+                });
+                // Fetch Admin Password Config
+                onSnapshot(doc(db, ADMIN_DOC), (docSnap) => {
+                    if (docSnap.exists()) setAdminConfig(docSnap.data());
+                    else setDoc(doc(db, ADMIN_DOC), { password: '0908' });
+                });
+            };
+
+            // 4. Data Filtering based on Host Name (User Input Name)
+            const visitors = useMemo(() => {
+                if (!currentHost) return [];
+                if (isAdmin) return rawVisitors; // Admin sees all
+                // Filter by "hostName" matches the logged-in name
+                return rawVisitors.filter(v => v.hostName === currentHost);
+            }, [rawVisitors, isAdmin, currentHost]);
+
+            const showAlert = (message, type = 'success') => {
+                setAlert({ message, type });
+                setTimeout(() => setAlert({ message: '', type: '' }), 3000);
+            };
+
+            const yearOptions = useMemo(() => {
+                const currentYear = new Date().getFullYear();
+                const set = new Set([String(currentYear)]);
+                visitors.forEach(v => {
+                    if (v.visitDate && typeof v.visitDate === 'string') set.add(v.visitDate.slice(0, 4));
+                });
+                return Array.from(set).sort((a, b) => b.localeCompare(a));
+            }, [visitors]);
+
+            const safeTimestampToDate = (ts) => {
+                if (!ts) return null;
+                if (typeof ts.toDate === 'function') return ts.toDate();
+                return null;
+            };
+
+            const toCsvSafe = (val) => {
+                const text = (val ?? '').toString().replaceAll('"', '""');
+                return `"${text}"`;
+            };
+
+            // Chart Logic
+            useEffect(() => {
+                if (authStep === 'app' && activeTab === 'dashboard' && !loading) {
+                    renderDashboardCharts();
+                }
+            }, [authStep, activeTab, visitors, dbFilter, loading]);
+
+            const renderDashboardCharts = () => {
+                Object.values(chartRefs.current).forEach(c => c?.destroy());
+                const ctxTrend = document.getElementById('trendChart')?.getContext('2d');
+                const ctxPeak = document.getElementById('peakChart')?.getContext('2d');
+                const ctxPurpose = document.getElementById('purposeChart')?.getContext('2d');
+                
+                if (!ctxTrend || !ctxPeak || !ctxPurpose) return;
+
+                const filtered = visitors.filter(v => v.visitDate.startsWith(`${dbFilter.year}-${dbFilter.month}`));
+
+                // Trend
+                const daysInMonth = new Date(dbFilter.year, dbFilter.month, 0).getDate();
+                const labels = [...Array(daysInMonth)].map((_, i) => (i + 1).toString().padStart(2, '0'));
+                const trendData = labels.map(day => filtered.filter(v => v.visitDate.endsWith(`-${day}`)).length);
+
+                chartRefs.current.trend = new Chart(ctxTrend, {
+                    type: 'line',
+                    data: { labels, datasets: [{ label: '방문객 수', data: trendData, borderColor: '#3b82f6', tension: 0.3, fill: true, backgroundColor: 'rgba(59, 130, 246, 0.05)' }] },
+                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1, precision: 0 } } } }
+                });
+
+                // Peak
+                const businessHours = [8,9,10,11,12,13,14,15,16,17,18,19];
+                const peakData = businessHours.map(h => filtered.filter(v => parseInt(v.visitTime?.split(':')[0]) === h).length);
+
+                chartRefs.current.peak = new Chart(ctxPeak, {
+                    type: 'bar',
+                    data: { labels: businessHours.map(h => `${h}시`), datasets: [{ label: '방문 수', data: peakData, backgroundColor: '#8b5cf6', borderRadius: 4 }] },
+                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1, precision: 0 } } } }
+                });
+
+                // Purpose
+                const purposes = {}; filtered.forEach(v => { const key = v.purpose === '기타' ? '기타' : v.purpose; purposes[key] = (purposes[key] || 0) + 1; });
+                chartRefs.current.purpose = new Chart(ctxPurpose, {
+                    type: 'doughnut',
+                    data: { labels: Object.keys(purposes), datasets: [{ data: Object.values(purposes), backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#6366f1'] }] },
+                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right' } } }
+                });
+            };
+
+            const handleDelete = async (id) => { if(window.confirm("삭제하시겠습니까?")) { await deleteDoc(doc(db, VISITORS_COLLECTION, id)); showAlert("삭제되었습니다."); }};
+            const handleUpdateStatus = async (id, status) => { await updateDoc(doc(db, VISITORS_COLLECTION, id), { status }); showAlert(`상태 변경: ${status}`); };
+            const handleStatusConfigChange = async (newList) => { await setDoc(doc(db, SETTINGS_DOC), { list: newList }); showAlert("설정 저장됨"); };
+            const handlePasswordChange = async (newPw) => { await setDoc(doc(db, ADMIN_DOC), { password: newPw }); showAlert("비밀번호가 변경되었습니다."); };
+
+            // Logic for Manage Tab Filtering
+            const getFilteredManageData = () => visitors.filter(v => {
+                const keyword = mgFilter.search.trim().toLowerCase();
+                const matchSearch = !keyword
+                    || v.companyName?.toLowerCase().includes(keyword)
+                    || v.visitorName?.toLowerCase().includes(keyword)
+                    || v.hostName?.toLowerCase().includes(keyword);
+                const matchYear = mgFilter.year === 'All' || v.visitDate.startsWith(mgFilter.year);
+                const matchMonth = mgFilter.month === 'All' || v.visitDate.includes(`-${mgFilter.month}-`);
+                const matchDay = mgFilter.day === 'All' || v.visitDate.endsWith(`-${mgFilter.day}`);
+                const matchStatus = mgFilter.status === 'All' || v.status === mgFilter.status;
+                return matchSearch && matchYear && matchMonth && matchDay && matchStatus;
+            });
+
+            useEffect(() => {
+                setCurrentPage(1);
+            }, [mgFilter.year, mgFilter.month, mgFilter.day, mgFilter.status, mgFilter.search]);
+
+            const manageData = getFilteredManageData();
+            const paginatedData = manageData.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+            const totalPages = Math.ceil(manageData.length / itemsPerPage);
+
+            const getBadgeColor = (status) => {
+                if (status.includes('대기')) return 'bg-amber-100 text-amber-700 border-amber-200';
+                if (status.includes('완료') || status.includes('퇴장')) return 'bg-slate-100 text-slate-500 border-slate-200';
+                return 'bg-emerald-100 text-emerald-700 border-emerald-200';
+            };
+
+            const calculateInsights = () => {
+                const today = getLocalISODate();
+                const todayVisitors = visitors.filter(v => v.visitDate === today);
+                const total = todayVisitors.length;
+                const waitingStatus = statuses[0] || '방문대기';
+                const completedStatus = statuses[statuses.length - 1] || '방문완료';
+                const waiting = todayVisitors.filter(v => v.status === waitingStatus).length;
+                const completed = todayVisitors.filter(v => v.status === completedStatus).length;
+                const active = todayVisitors.filter(v => v.status !== waitingStatus && v.status !== completedStatus).length;
+                const purposes = {}; todayVisitors.forEach(v => { purposes[v.purpose] = (purposes[v.purpose] || 0) + 1 });
+                const topPurpose = Object.entries(purposes).sort((a,b) => b[1]-a[1])[0];
+                return { total, active, waiting, topPurpose: topPurpose ? topPurpose[0] : '-', completionRate: total > 0 ? Math.round((completed / total) * 100) : 0 };
+            };
+            
+            const insightData = calculateInsights();
+
+            const alertItems = useMemo(() => {
+                const waitingStatus = statuses[0] || '방문대기';
+                const today = new Date();
+                const upcoming = visitors
+                    .filter(v => !!v.visitDate)
+                    .map(v => {
+                        const date = new Date(`${v.visitDate}T00:00:00`);
+                        const diff = Math.ceil((date - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+                        return { ...v, diff };
+                    })
+                    .filter(v => v.diff >= 0 && v.diff <= 2)
+                    .sort((a, b) => a.diff - b.diff)
+                    .slice(0, 10)
+                    .map(v => ({ level: v.diff === 0 ? 'high' : 'info', message: `${v.visitDate} ${v.visitTime || ''} ${v.companyName} (${v.visitorName})` }));
+
+                const longWaiting = visitors
+                    .filter(v => v.status === waitingStatus)
+                    .filter(v => {
+                        const created = safeTimestampToDate(v.createdAt);
+                        if (!created) return false;
+                        return (Date.now() - created.getTime()) > 24 * 60 * 60 * 1000;
+                    })
+                    .slice(0, 10)
+                    .map(v => ({ level: 'medium', message: `미처리 대기: ${v.companyName} (${v.visitorName})` }));
+
+                return [...upcoming, ...longWaiting];
+            }, [visitors, statuses]);
+
+            const reportData = useMemo(() => {
+                return visitors.filter(v => {
+                    if (!v.visitDate) return false;
+                    return v.visitDate.startsWith(`${dbFilter.year}-${dbFilter.month}`);
+                });
+            }, [visitors, dbFilter.year, dbFilter.month]);
+
+            const calendarData = useMemo(() => {
+                return visitors.filter(v => {
+                    if (!v.visitDate) return false;
+                    return v.visitDate.startsWith(`${calendarFilter.year}-${calendarFilter.month}`);
+                });
+            }, [visitors, calendarFilter.year, calendarFilter.month]);
+
+            const calendarMap = useMemo(() => {
+                const map = {};
+                calendarData.forEach(v => {
+                    const day = v.visitDate.slice(-2);
+                    if (!map[day]) map[day] = [];
+                    map[day].push(v);
+                });
+                return map;
+            }, [calendarData]);
+
+            const handleExportCsv = (rows, filename = 'visitors_export.csv') => {
+                const headers = ['visitDate', 'visitTime', 'companyName', 'visitorName', 'contact', 'purpose', 'otherPurpose', 'hostName', 'status', 'companionCount'];
+                const csv = [
+                    headers.join(','),
+                    ...rows.map(r => headers.map(h => toCsvSafe(r[h] || '')).join(','))
+                ].join('\n');
+                const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                a.click();
+                URL.revokeObjectURL(url);
+            };
+
+            const handleBackupJson = () => {
+                const payload = {
+                    exportedAt: new Date().toISOString(),
+                    appId,
+                    visitors
+                };
+                const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `visitors_backup_${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+            };
+
+            const handleRestoreJson = async (file) => {
+                try {
+                    const text = await file.text();
+                    const parsed = JSON.parse(text);
+                    const list = Array.isArray(parsed.visitors) ? parsed.visitors : [];
+                    if (!list.length) {
+                        showAlert('복원할 데이터가 없습니다.', 'error');
+                        return;
+                    }
+                    for (const item of list) {
+                        const payload = {
+                            companyName: item.companyName || '',
+                            visitorName: item.visitorName || '',
+                            contact: item.contact || '',
+                            purpose: item.purpose || '미팅',
+                            otherPurpose: item.otherPurpose || '',
+                            companionCount: item.companionCount || '0',
+                            visitDate: item.visitDate || getLocalISODate(),
+                            visitTime: item.visitTime || '10:00',
+                            hostName: item.hostName || '',
+                            status: item.status || statuses[0],
+                            createdAt: serverTimestamp()
+                        };
+                        await addDoc(collection(db, VISITORS_COLLECTION), payload);
+                    }
+                    showAlert(`${list.length}건 복원 완료`);
+                } catch (e) {
+                    console.error(e);
+                    showAlert('복원 파일 형식이 올바르지 않습니다.', 'error');
+                }
+            };
+
+            // RENDER: Login Screen if not authenticated to app
+            if (authStep === 'login') {
+                return <LoginScreen onLogin={handleLogin} storedAdminPw={adminConfig.password} />;
+            }
+
+            // RENDER: Main App
+            return (
+                <div className="flex h-screen overflow-hidden bg-slate-50">
+                    <Alert message={alert.message} type={alert.type} />
+
+                    {/* Sidebar */}
+                    <aside className="w-64 bg-slate-900 text-white hidden md:flex flex-col flex-shrink-0 relative no-print">
+                         {/* Header */}
+                        <div className="p-6 border-b border-slate-800">
+                            <h1 className="text-xl font-bold flex items-center gap-2">
+                                <i className="fa-solid fa-building-shield text-brand-500"></i>
+                                <span>Visitor Pro</span>
+                            </h1>
+                            <div className="flex items-center gap-2 mt-2 px-2 py-1 bg-slate-800 rounded text-[10px] text-slate-300 w-fit">
+                                <i className={`fa-solid ${isAdmin ? 'fa-user-shield' : 'fa-user'}`}></i>
+                                <span>{isAdmin ? '관리자 모드' : currentHost}</span>
+                            </div>
+                        </div>
+
+                        {/* Nav */}
+                        <nav className="flex-1 p-4 space-y-2">
+                            <MenuBtn active={activeTab === 'dashboard'} icon="fa-chart-pie" label="대시보드 현황" onClick={() => setActiveTab('dashboard')} />
+                            <MenuBtn active={activeTab === 'register'} icon="fa-user-plus" label="방문자 등록" onClick={() => setActiveTab('register')} />
+                            <MenuBtn active={activeTab === 'manage'} icon="fa-table-list" label="방문자 관리" onClick={() => setActiveTab('manage')} />
+                            {isAdmin && (
+                                <>
+                                    <div className="my-2 border-t border-slate-800"></div>
+                                    <div className="px-4 py-2 text-[10px] font-bold text-slate-500 uppercase">Advanced</div>
+                                    <MenuBtn active={activeTab === 'calendar'} icon="fa-calendar-days" label="방문 일정 캘린더" onClick={() => setActiveTab('calendar')} />
+                                    <MenuBtn active={activeTab === 'alerts'} icon="fa-bell" label="알림센터" onClick={() => setActiveTab('alerts')} />
+                                    <MenuBtn active={activeTab === 'reports'} icon="fa-file-lines" label="리포트 출력" onClick={() => setActiveTab('reports')} />
+                                    <MenuBtn active={activeTab === 'dataTools'} icon="fa-database" label="데이터 도구" onClick={() => setActiveTab('dataTools')} />
+                                </>
+                            )}
+                            {/* Admin ONLY Menu */}
+                            {isAdmin && (
+                                <>
+                                    <div className="my-2 border-t border-slate-800"></div>
+                                    <div className="px-4 py-2 text-[10px] font-bold text-slate-500 uppercase">Administrator</div>
+                                    <MenuBtn active={activeTab === 'settings'} icon="fa-gears" label="시스템 설정" onClick={() => setActiveTab('settings')} />
+                                </>
+                            )}
+                        </nav>
+
+                        {/* Footer */}
+                        <div className="p-4 border-t border-slate-800 bg-slate-900/50">
+                            <button onClick={handleLogout} className="w-full flex items-center justify-center gap-2 text-xs text-slate-400 hover:text-white transition-colors py-2">
+                                <i className="fa-solid fa-right-from-bracket"></i> 로그아웃
+                            </button>
+                        </div>
+                    </aside>
+
+                    {/* Mobile Tab Bar */}
+                    <div className="md:hidden fixed bottom-0 w-full bg-white border-t border-slate-200 z-50 flex justify-around p-2 pb-safe no-print">
+                        <MobileMenuBtn active={activeTab === 'dashboard'} icon="fa-chart-pie" label="대시보드" onClick={() => setActiveTab('dashboard')} />
+                        <MobileMenuBtn active={activeTab === 'register'} icon="fa-user-plus" label="등록" onClick={() => setActiveTab('register')} />
+                        <MobileMenuBtn active={activeTab === 'manage'} icon="fa-table-list" label="관리" onClick={() => setActiveTab('manage')} />
+                        {isAdmin ? (
+                            <MobileMenuBtn active={activeTab === 'settings'} icon="fa-gears" label="설정" onClick={() => setActiveTab('settings')} />
+                        ) : (
+                            <MobileMenuBtn active={false} icon="fa-right-from-bracket" label="나가기" onClick={handleLogout} />
+                        )}
+                    </div>
+
+                    {/* Main Content */}
+                    <main className="flex-1 overflow-y-auto custom-scrollbar pb-20 md:pb-0">
+                        <header className="bg-white border-b border-slate-200 px-4 md:px-8 py-4 flex justify-between items-center sticky top-0 z-20 shadow-sm md:shadow-none no-print">
+                            <h2 className="text-base md:text-lg font-bold text-slate-700 truncate">
+                                {activeTab === 'dashboard' && '종합 현황 대시보드'}
+                                {activeTab === 'register' && '신규 방문자 등록'}
+                                {activeTab === 'manage' && '방문 데이터 관리 센터'}
+                                {activeTab === 'calendar' && isAdmin && '방문 일정 캘린더'}
+                                {activeTab === 'alerts' && isAdmin && '알림센터'}
+                                {activeTab === 'reports' && isAdmin && '월간 리포트 출력'}
+                                {activeTab === 'dataTools' && isAdmin && '데이터 도구'}
+                                {activeTab === 'settings' && '시스템 환경 설정'}
+                            </h2>
+                            <div className="flex items-center gap-4">
+                                <div className="text-xs md:text-sm font-medium text-slate-400 hidden md:block">{new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })}</div>
+                            </div>
+                        </header>
+
+                        <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6">
+                            
+                            {/* DASHBOARD */}
+                            {activeTab === 'dashboard' && (
+                                <div className="space-y-6 animate-fade-in">
+                                    {!isAdmin && (
+                                        <div className="bg-blue-50 border border-blue-100 p-4 rounded-xl flex items-center gap-3 text-blue-800 text-sm">
+                                            <i className="fa-solid fa-circle-info"></i>
+                                            <span><strong>{currentHost}님 환영합니다.</strong> 귀하가 담당자인 방문 내역만 표시됩니다.</span>
+                                        </div>
+                                    )}
+                                    <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center gap-4 md:gap-6">
+                                        <div className="flex items-center gap-2 w-full md:w-auto">
+                                            <span className="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded">FILTER</span>
+                                            <select className="flex-1 md:flex-none px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-medium" value={dbFilter.year} onChange={e => setDbFilter({...dbFilter, year: e.target.value})}>
+                                                {yearOptions.map(y => <option key={y} value={y}>{y}년</option>)}
+                                            </select>
+                                            <select className="flex-1 md:flex-none px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm font-medium" value={dbFilter.month} onChange={e => setDbFilter({...dbFilter, month: e.target.value})}>
+                                                {[...Array(12)].map((_, i) => <option key={i} value={(i+1).toString().padStart(2,'0')}>{i+1}월</option>)}
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
+                                        <KPICard title="누적 방문자" value={visitors.length.toLocaleString()} icon="fa-users" color="bg-blue-600" />
+                                        <KPICard title="오늘 방문" value={insightData.total} icon="fa-calendar-check" color="bg-emerald-600" />
+                                        <KPICard title="현재 체류중" value={insightData.active} icon="fa-person-walking" color="bg-amber-500" />
+                                        <KPICard title="이번 달 방문" value={visitors.filter(v => v.visitDate.startsWith(`${dbFilter.year}-${dbFilter.month}`)).length} icon="fa-chart-column" color="bg-indigo-600" />
+                                    </div>
+
+                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                        <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm h-72">
+                                            <h4 className="font-bold mb-4 text-slate-700 text-sm flex items-center gap-2"><i className="fa-solid fa-chart-line text-blue-500"></i> 일별 방문 추이</h4>
+                                            <div className="h-52 relative"><canvas id="trendChart"></canvas></div>
+                                        </div>
+                                        <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm h-72">
+                                            <h4 className="font-bold mb-4 text-slate-700 text-sm flex items-center gap-2"><i className="fa-solid fa-chart-simple text-purple-500"></i> 시간대별 혼잡도</h4>
+                                            <div className="h-52 relative"><canvas id="peakChart"></canvas></div>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                                        <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm h-64 lg:col-span-1">
+                                            <h4 className="font-bold mb-2 text-slate-700 text-sm flex items-center gap-2"><i className="fa-solid fa-chart-pie text-green-500"></i> 방문 목적 분포</h4>
+                                            <div className="h-44 relative flex justify-center"><canvas id="purposeChart"></canvas></div>
+                                        </div>
+                                        <div className="bg-gradient-to-br from-indigo-600 to-blue-700 rounded-xl shadow-md p-6 text-white lg:col-span-2 flex flex-col justify-center">
+                                            <div className="flex items-center gap-2 mb-3 opacity-80"><i className="fa-solid fa-bolt"></i> <span className="text-xs font-bold uppercase tracking-wider">실시간 금일 현황판</span></div>
+                                            <h3 className="text-xl font-bold mb-2">오늘의 방문 브리핑</h3>
+                                            <p className="text-blue-100 text-sm mb-6 leading-relaxed">
+                                                현재 총 <strong>{insightData.total}팀</strong>의 방문이 예정/진행 중이며, 이 중 <strong>{insightData.completionRate}%</strong>가 방문을 마쳤습니다.
+                                            </p>
+                                            <div className="flex gap-4">
+                                                <div className="bg-white/20 px-4 py-2 rounded-lg text-center backdrop-blur-sm flex-1 md:flex-none">
+                                                    <div className="text-xs opacity-70">최다 방문 목적</div>
+                                                    <div className="font-bold text-lg">{insightData.topPurpose}</div>
+                                                </div>
+                                                <div className="bg-white/20 px-4 py-2 rounded-lg text-center backdrop-blur-sm flex-1 md:flex-none">
+                                                    <div className="text-xs opacity-70">진행 완료율</div>
+                                                    <div className="font-bold text-lg">{insightData.completionRate}%</div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* REGISTER */}
+                            {activeTab === 'register' && (
+                                <div className="max-w-xl mx-auto bg-white p-6 md:p-8 rounded-2xl border border-slate-200 shadow-xl animate-fade-in">
+                                    <div className="text-center mb-6 md:mb-8">
+                                        <div className="w-14 h-14 md:w-16 md:h-16 bg-brand-50 rounded-full flex items-center justify-center mx-auto mb-4 text-brand-600"><i className="fa-solid fa-pen-nib text-xl md:text-2xl"></i></div>
+                                        <h3 className="text-lg md:text-xl font-bold text-slate-800">방문 신청서 작성</h3>
+                                        <p className="text-xs md:text-sm text-slate-400 mt-1">
+                                            {isAdmin ? '관리자 권한으로 방문자를 등록합니다.' : `${currentHost}님 명의로 방문자를 등록합니다.`}
+                                        </p>
+                                    </div>
+                                    <RegisterForm db={db} col={VISITORS_COLLECTION} statuses={statuses} defaultHost={isAdmin ? '' : currentHost} onSuccess={() => { showAlert("성공적으로 등록되었습니다."); setActiveTab('manage'); }} />
+                                </div>
+                            )}
+
+                            {/* MANAGE */}
+                            {activeTab === 'manage' && (
+                                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col min-h-[600px] animate-fade-in overflow-hidden">
+                                    <div className="p-4 md:p-5 border-b border-slate-100 bg-slate-50/50 flex flex-col md:flex-row gap-4 items-stretch md:items-center">
+                                        <div className="flex gap-2 overflow-x-auto pb-2 md:pb-0">
+                                            <select className="px-3 py-1.5 border rounded-lg text-xs bg-white outline-none" value={mgFilter.year} onChange={e => setMgFilter({...mgFilter, year: e.target.value})}>
+                                                <option value="All">전체 연도</option>{yearOptions.map(y => <option key={y} value={y}>{y}년</option>)}
+                                            </select>
+                                            <select className="px-3 py-1.5 border rounded-lg text-xs bg-white outline-none" value={mgFilter.month} onChange={e => setMgFilter({...mgFilter, month: e.target.value})}>
+                                                <option value="All">전체 월</option>{[...Array(12)].map((_, i) => <option key={i} value={(i+1).toString().padStart(2,'0')}>{i+1}월</option>)}
+                                            </select>
+                                            <select className="px-3 py-1.5 border rounded-lg text-xs bg-white outline-none" value={mgFilter.day} onChange={e => setMgFilter({...mgFilter, day: e.target.value})}>
+                                                <option value="All">전체 일</option>{[...Array(31)].map((_, i) => <option key={i} value={(i+1).toString().padStart(2,'0')}>{i+1}일</option>)}
+                                            </select>
+                                            <select className="px-3 py-1.5 border rounded-lg text-xs bg-white outline-none" value={mgFilter.status} onChange={e => setMgFilter({...mgFilter, status: e.target.value})}>
+                                                <option value="All">전체 상태</option>{statuses.map(s => <option key={s} value={s}>{s}</option>)}
+                                            </select>
+                                        </div>
+                                        <div className="flex-1 relative">
+                                            <i className="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                                            <input type="text" placeholder="방문자, 업체명, 담당자 검색..." className="w-full pl-9 pr-4 py-2 border rounded-lg text-xs outline-none" value={mgFilter.search} onChange={e => { setMgFilter({...mgFilter, search: e.target.value}); setCurrentPage(1); }} />
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="flex-1 overflow-x-auto">
+                                        <table className="w-full text-left text-sm whitespace-nowrap">
+                                            <thead className="bg-slate-50 text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b">
+                                                <tr>
+                                                    <th className="px-6 py-4">상태</th>
+                                                    <th className="px-6 py-4">업체명</th>
+                                                    <th className="px-6 py-4">방문자</th>
+                                                    <th className="px-6 py-4">목적/담당</th>
+                                                    <th className="px-6 py-4 text-center">관리</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100">
+                                                {paginatedData.map(v => (
+                                                    <tr key={v.id} className="hover:bg-blue-50/30 transition-colors">
+                                                        <td className="px-6 py-4">
+                                                            <select value={v.status} onChange={(e) => handleUpdateStatus(v.id, e.target.value)} className={`status-select font-bold text-[10px] px-3 py-1.5 rounded-full border cursor-pointer outline-none ${getBadgeColor(v.status)}`}>
+                                                                {statuses.map(s => <option key={s} value={s}>{s}</option>)}
+                                                            </select>
+                                                        </td>
+                                                        <td className="px-6 py-4 font-bold text-slate-700">{v.companyName}</td>
+                                                        <td className="px-6 py-4">
+                                                            <div className="text-slate-700 font-medium">{v.visitorName} {parseInt(v.companionCount)>0 && <span className="text-brand-600 text-[10px] ml-1 font-bold">(+{v.companionCount})</span>}</div>
+                                                            <div className="text-[10px] text-slate-400 mt-0.5"><i className="fa-solid fa-phone mr-1"></i>{v.contact}</div>
+                                                        </td>
+                                                        <td className="px-6 py-4">
+                                                            <div className="text-xs font-bold text-slate-600">{v.purpose === '기타' ? v.otherPurpose : v.purpose}</div>
+                                                            <div className="text-[10px] text-slate-400 mt-0.5">담당: <span className="text-brand-600 font-bold">{v.hostName || '-'}</span></div>
+                                                        </td>
+                                                        <td className="px-6 py-4 text-center">
+                                                            <div className="flex justify-center gap-2">
+                                                                <button onClick={() => { setEditingVisitor({...v, companionCount: v.companionCount || '0', otherPurpose: v.otherPurpose || ''}); setIsEditModalOpen(true); }} className="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 hover:bg-brand-500 hover:text-white transition-colors"><i className="fa-solid fa-pen text-xs"></i></button>
+                                                                <button onClick={() => handleDelete(v.id)} className="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 hover:bg-red-500 hover:text-white transition-colors"><i className="fa-solid fa-trash-can text-xs"></i></button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                                {paginatedData.length === 0 && <tr><td colSpan="5" className="px-6 py-10 text-center text-slate-400">
+                                                    {visitors.length === 0 ? "등록된 방문 기록이 없습니다." : "검색 결과가 없습니다."}
+                                                </td></tr>}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <div className="p-4 border-t border-slate-100 flex items-center justify-between bg-slate-50/30">
+                                        <p className="text-[10px] text-slate-400 font-bold uppercase">전체 {manageData.length}개 중 {paginatedData.length}개 표시</p>
+                                        <div className="flex gap-1">
+                                            <button disabled={currentPage === 1} onClick={() => setCurrentPage(c => c - 1)} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-bold disabled:opacity-50">이전</button>
+                                            <button disabled={currentPage === totalPages || totalPages === 0} onClick={() => setCurrentPage(c => c + 1)} className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-bold disabled:opacity-50">다음</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* CALENDAR */}
+                            {activeTab === 'calendar' && isAdmin && (
+                                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm animate-fade-in overflow-hidden">
+                                    <div className="p-6 bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-900 text-white">
+                                        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                                            <div>
+                                                <p className="text-[11px] uppercase tracking-[0.2em] text-white/70 font-bold">Schedule Board</p>
+                                                <h3 className="text-2xl font-bold mt-1">{calendarFilter.year}년 {parseInt(calendarFilter.month, 10)}월 방문 일정 캘린더</h3>
+                                                <p className="text-xs text-white/70 mt-2">월간 방문 예정/이력 {calendarData.length}건</p>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <select className="px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-sm font-semibold backdrop-blur-sm" value={calendarFilter.year} onChange={e => setCalendarFilter({ ...calendarFilter, year: e.target.value })}>
+                                                    {yearOptions.map(y => <option key={y} value={y} className="text-slate-800">{y}년</option>)}
+                                                </select>
+                                                <select className="px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-sm font-semibold backdrop-blur-sm" value={calendarFilter.month} onChange={e => setCalendarFilter({ ...calendarFilter, month: e.target.value })}>
+                                                    {[...Array(12)].map((_, i) => <option key={i} value={(i+1).toString().padStart(2,'0')} className="text-slate-800">{i+1}월</option>)}
+                                                </select>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="p-5 lg:p-6 grid grid-cols-1 xl:grid-cols-4 gap-5">
+                                        <div className="xl:col-span-3">
+                                            <div className="grid grid-cols-7 gap-2 mb-2">
+                                                {['일','월','화','수','목','금','토'].map((d, idx) => (
+                                                    <div key={d} className={`text-center text-xs font-bold py-2 rounded-lg ${
+                                                        idx === 0 ? 'text-rose-500 bg-rose-50' : idx === 6 ? 'text-blue-600 bg-blue-50' : 'text-slate-500 bg-slate-50'
+                                                    }`}>
+                                                        {d}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            <div className="grid grid-cols-7 gap-2">
+                                                {(() => {
+                                                    const firstDay = new Date(parseInt(calendarFilter.year, 10), parseInt(calendarFilter.month, 10) - 1, 1).getDay();
+                                                    const daysInMonth = new Date(parseInt(calendarFilter.year, 10), parseInt(calendarFilter.month, 10), 0).getDate();
+                                                    const today = getLocalISODate();
+                                                    const cells = [];
+                                                    for (let i = 0; i < firstDay; i += 1) {
+                                                        cells.push(<div key={`empty-${i}`} className="h-28 bg-slate-50 rounded-xl border border-slate-100"></div>);
+                                                    }
+                                                    for (let d = 1; d <= daysInMonth; d += 1) {
+                                                        const key = String(d).padStart(2, '0');
+                                                        const fullDate = `${calendarFilter.year}-${calendarFilter.month}-${key}`;
+                                                        const dayItems = calendarMap[key] || [];
+                                                        const dow = new Date(parseInt(calendarFilter.year, 10), parseInt(calendarFilter.month, 10) - 1, d).getDay();
+                                                        const isToday = fullDate === today;
+                                                        cells.push(
+                                                            <div
+                                                                key={key}
+                                                                className={`h-28 rounded-xl border p-2.5 overflow-hidden transition-all ${
+                                                                    isToday
+                                                                        ? 'bg-indigo-50 border-indigo-300 shadow-sm'
+                                                                        : dow === 0
+                                                                        ? 'bg-rose-50/40 border-rose-100'
+                                                                        : dow === 6
+                                                                        ? 'bg-blue-50/40 border-blue-100'
+                                                                        : 'bg-white border-slate-200'
+                                                                }`}
+                                                            >
+                                                                <div className="flex items-center justify-between mb-1.5">
+                                                                    <div className={`text-xs font-bold ${isToday ? 'text-indigo-700' : dow === 0 ? 'text-rose-600' : dow === 6 ? 'text-blue-600' : 'text-slate-600'}`}>
+                                                                        {d}
+                                                                    </div>
+                                                                    {dayItems.length > 0 && (
+                                                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-800 text-white">{dayItems.length}</span>
+                                                                    )}
+                                                                </div>
+                                                                <div className="space-y-1">
+                                                                    {dayItems.slice(0, 2).map(item => (
+                                                                        <div key={item.id} className="text-[10px] truncate px-2 py-1 rounded-md bg-gradient-to-r from-blue-50 to-indigo-50 text-indigo-700 border border-indigo-100">
+                                                                            {item.visitTime || '--:--'} {item.visitorName}
+                                                                        </div>
+                                                                    ))}
+                                                                    {dayItems.length > 2 && <div className="text-[10px] text-slate-400 px-1">+{dayItems.length - 2}건 더보기</div>}
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    }
+                                                    return cells;
+                                                })()}
+                                            </div>
+                                        </div>
+
+                                        <div className="xl:col-span-1 space-y-4">
+                                            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                                                <h4 className="text-sm font-bold text-slate-700 flex items-center gap-2"><i className="fa-solid fa-sparkles text-indigo-500"></i> 월간 요약</h4>
+                                                <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                                                    <div className="bg-white rounded-lg p-3 border border-slate-200">
+                                                        <p className="text-slate-400">총 일정</p>
+                                                        <p className="text-lg font-bold text-slate-800 mt-1">{calendarData.length}</p>
+                                                    </div>
+                                                    <div className="bg-white rounded-lg p-3 border border-slate-200">
+                                                        <p className="text-slate-400">운영일수</p>
+                                                        <p className="text-lg font-bold text-slate-800 mt-1">{Object.keys(calendarMap).length}</p>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div className="rounded-xl border border-slate-200 bg-white p-4">
+                                                <h4 className="text-sm font-bold text-slate-700 mb-3">다가오는 일정</h4>
+                                                <div className="space-y-2 max-h-72 overflow-auto custom-scrollbar">
+                                                    {calendarData
+                                                        .slice()
+                                                        .sort((a, b) => (`${a.visitDate} ${a.visitTime || ''}`).localeCompare(`${b.visitDate} ${b.visitTime || ''}`))
+                                                        .slice(0, 8)
+                                                        .map(item => (
+                                                            <div key={item.id} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50">
+                                                                <div className="text-[11px] font-bold text-slate-700">{item.visitDate} {item.visitTime || '--:--'}</div>
+                                                                <div className="text-xs text-slate-600 mt-1 truncate">{item.companyName} / {item.visitorName}</div>
+                                                                <div className="text-[11px] text-indigo-600 mt-1">담당: {item.hostName || '-'}</div>
+                                                            </div>
+                                                        ))}
+                                                    {calendarData.length === 0 && <div className="text-xs text-slate-400 text-center py-6">표시할 일정이 없습니다.</div>}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* ALERTS */}
+                            {activeTab === 'alerts' && isAdmin && (
+                                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm animate-fade-in overflow-hidden">
+                                    <div className="p-5 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
+                                        <h3 className="font-bold text-slate-700">알림 목록</h3>
+                                        <span className="text-xs text-slate-500">{alertItems.length}건</span>
+                                    </div>
+                                    <div className="p-5 space-y-2">
+                                        {alertItems.length === 0 && <div className="text-sm text-slate-400 text-center py-8">표시할 알림이 없습니다.</div>}
+                                        {alertItems.map((item, idx) => (
+                                            <div key={idx} className={`p-4 rounded-xl border text-sm flex items-center justify-between gap-3 ${
+                                                item.level === 'high'
+                                                    ? 'bg-red-50 border-red-100 text-red-700'
+                                                    : item.level === 'medium'
+                                                    ? 'bg-amber-50 border-amber-100 text-amber-700'
+                                                    : 'bg-blue-50 border-blue-100 text-blue-700'
+                                            }`}>
+                                                <span>{item.message}</span>
+                                                <span className="text-[10px] font-bold px-2 py-1 rounded bg-white">
+                                                    {item.level === 'high' ? '긴급' : item.level === 'medium' ? '주의' : '안내'}
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* REPORTS */}
+                            {activeTab === 'reports' && isAdmin && (
+                                <div className="space-y-4 animate-fade-in print-report-shell">
+                                    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex items-center justify-between no-print">
+                                        <div>
+                                            <h3 className="font-bold text-slate-700">{dbFilter.year}년 {parseInt(dbFilter.month, 10)}월 방문 운영 리포트</h3>
+                                            <p className="text-xs text-slate-400 mt-1">생성일: {new Date().toLocaleString('ko-KR')}</p>
+                                        </div>
+                                        <button onClick={() => window.print()} className="px-4 py-2 bg-slate-800 text-white rounded-lg text-sm font-bold">인쇄/PDF</button>
+                                    </div>
+
+                                    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 print-report-card">
+                                        <div className="border-b border-slate-200 pb-5 mb-6">
+                                            <p className="text-xs font-bold tracking-[0.2em] text-slate-400">EXECUTIVE REPORT</p>
+                                            <h2 className="text-2xl font-bold text-slate-900 mt-2">{dbFilter.year}년 {parseInt(dbFilter.month, 10)}월 방문 운영 보고서</h2>
+                                            <div className="mt-3 text-xs text-slate-500">
+                                                <span className="mr-5">작성일: {new Date().toLocaleDateString('ko-KR')}</span>
+                                                <span>작성부서: 총무/보안 운영</span>
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+                                            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
+                                                <p className="text-[11px] font-bold text-slate-400 uppercase">총 방문</p>
+                                                <p className="text-2xl font-bold text-slate-800 mt-1">{reportData.length}</p>
+                                            </div>
+                                            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
+                                                <p className="text-[11px] font-bold text-slate-400 uppercase">방문완료</p>
+                                                <p className="text-2xl font-bold text-slate-800 mt-1">{reportData.filter(v => v.status === (statuses[statuses.length - 1] || '방문완료')).length}</p>
+                                            </div>
+                                            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
+                                                <p className="text-[11px] font-bold text-slate-400 uppercase">방문대기</p>
+                                                <p className="text-2xl font-bold text-slate-800 mt-1">{reportData.filter(v => v.status === (statuses[0] || '방문대기')).length}</p>
+                                            </div>
+                                            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
+                                                <p className="text-[11px] font-bold text-slate-400 uppercase">완료율</p>
+                                                <p className="text-2xl font-bold text-slate-800 mt-1">
+                                                    {reportData.length > 0
+                                                        ? Math.round((reportData.filter(v => v.status === (statuses[statuses.length - 1] || '방문완료')).length / reportData.length) * 100)
+                                                        : 0}%
+                                                </p>
+                                            </div>
+                                        </div>
+
+                                        <div className="mb-3 flex items-center justify-between">
+                                            <h4 className="text-sm font-bold text-slate-700">상세 방문 이력</h4>
+                                            <p className="text-[11px] text-slate-400">최대 100건 표시</p>
+                                        </div>
+                                        <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                                            <table className="w-full text-left text-sm whitespace-nowrap print-report-table">
+                                                <thead className="bg-slate-50 text-slate-500 text-[11px] font-bold uppercase tracking-wider border-b">
+                                                    <tr>
+                                                        <th className="px-4 py-3">일시</th>
+                                                        <th className="px-4 py-3">업체</th>
+                                                        <th className="px-4 py-3">방문자</th>
+                                                        <th className="px-4 py-3">목적</th>
+                                                        <th className="px-4 py-3">담당자</th>
+                                                        <th className="px-4 py-3">상태</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100">
+                                                    {reportData.slice(0, 100).map(v => (
+                                                        <tr key={v.id}>
+                                                            <td className="px-4 py-3 text-slate-600">{v.visitDate} {v.visitTime || ''}</td>
+                                                            <td className="px-4 py-3 font-medium text-slate-700">{v.companyName}</td>
+                                                            <td className="px-4 py-3 text-slate-700">{v.visitorName}</td>
+                                                            <td className="px-4 py-3 text-slate-600">{v.purpose === '기타' ? (v.otherPurpose || '기타') : v.purpose}</td>
+                                                            <td className="px-4 py-3 text-slate-600">{v.hostName || '-'}</td>
+                                                            <td className="px-4 py-3"><span className={`px-2 py-1 rounded-full text-[10px] border font-bold ${getBadgeColor(v.status)}`}>{v.status}</span></td>
+                                                        </tr>
+                                                    ))}
+                                                    {reportData.length === 0 && <tr><td colSpan="6" className="px-4 py-10 text-center text-slate-400">해당 월 데이터가 없습니다.</td></tr>}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* DATA TOOLS */}
+                            {activeTab === 'dataTools' && isAdmin && (
+                                <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
+                                    <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                                        <h3 className="text-lg font-bold text-slate-800 mb-4">내보내기</h3>
+                                        <div className="flex flex-wrap gap-2">
+                                            <button onClick={() => handleExportCsv(visitors, `visitors_all_${new Date().toISOString().slice(0,10)}.csv`)} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold">전체 CSV</button>
+                                            <button onClick={() => handleExportCsv(manageData, `visitors_filtered_${new Date().toISOString().slice(0,10)}.csv`)} className="px-4 py-2 bg-slate-800 text-white rounded-lg text-sm font-bold">필터결과 CSV</button>
+                                            <button onClick={handleBackupJson} className="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-bold">JSON 백업</button>
+                                        </div>
+                                    </div>
+                                    <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                                        <h3 className="text-lg font-bold text-slate-800 mb-2">복원</h3>
+                                        <p className="text-xs text-slate-400 mb-4">JSON 백업 파일을 선택하면 기존 데이터에 추가됩니다.</p>
+                                        <input
+                                            type="file"
+                                            accept=".json,application/json"
+                                            onChange={async (e) => {
+                                                const file = e.target.files?.[0];
+                                                if (file) await handleRestoreJson(file);
+                                                e.target.value = '';
+                                            }}
+                                            className="block w-full text-sm text-slate-600 file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-slate-800 file:text-white file:text-xs file:font-bold"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* SETTINGS (Admin Only) */}
+                            {activeTab === 'settings' && isAdmin && (
+                                <div className="max-w-2xl mx-auto space-y-6 animate-fade-in">
+                                    
+                                    {/* Password Settings */}
+                                    <div className="bg-white p-6 md:p-8 rounded-2xl border border-slate-200 shadow-sm">
+                                        <div className="flex items-center gap-3 mb-6">
+                                            <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-600"><i className="fa-solid fa-lock"></i></div>
+                                            <div>
+                                                <h3 className="text-lg font-bold text-slate-800">관리자 비밀번호 설정</h3>
+                                                <p className="text-xs text-slate-400">관리자 접속 시 사용할 비밀번호를 변경합니다.</p>
+                                            </div>
+                                        </div>
+                                        <div className="flex gap-2">
+                                            <input id="newAdminPw" type="password" placeholder="새로운 비밀번호 입력" className="flex-1 px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500 bg-slate-50 focus:bg-white transition-colors" />
+                                            <button onClick={() => { const el = document.getElementById('newAdminPw'); const val = el.value.trim(); if(val) { handlePasswordChange(val); el.value = ''; }}} className="px-6 py-3 bg-slate-800 text-white font-bold rounded-xl text-sm hover:bg-slate-900 transition-colors">변경</button>
+                                        </div>
+                                    </div>
+
+                                    {/* Status Settings */}
+                                    <div className="bg-white p-6 md:p-8 rounded-2xl border border-slate-200 shadow-sm">
+                                        <div className="flex items-center gap-3 mb-6">
+                                            <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-600"><i className="fa-solid fa-tags"></i></div>
+                                            <div>
+                                                <h3 className="text-lg font-bold text-slate-800">방문 상태 항목 설정</h3>
+                                                <p className="text-xs text-slate-400">드롭다운 메뉴에 표시될 상태값들을 관리합니다.</p>
+                                            </div>
+                                        </div>
+                                        <div className="space-y-4">
+                                            <div className="divide-y border rounded-xl overflow-hidden">
+                                                {statuses.map((s, idx) => (
+                                                    <div key={idx} className="flex items-center justify-between px-5 py-4 bg-white hover:bg-slate-50 group transition-colors">
+                                                        <div className="flex items-center gap-4">
+                                                            <span className="text-xs font-bold text-slate-300 w-6">{(idx+1).toString().padStart(2,'0')}</span>
+                                                            <span className="font-medium text-sm text-slate-700">{s}</span>
+                                                        </div>
+                                                        <button onClick={() => handleStatusConfigChange(statuses.filter((_, i) => i !== idx))} className="text-slate-300 hover:text-red-500 transition-colors opacity-100 md:opacity-0 md:group-hover:opacity-100"><i className="fa-solid fa-trash-can"></i></button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            <div className="flex gap-2 pt-2">
+                                                <input id="newStatus" type="text" placeholder="추가할 상태명 (예: 식사중)..." className="flex-1 px-4 py-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-brand-500 bg-slate-50 focus:bg-white transition-colors"
+                                                    onKeyDown={e => { if(e.key === 'Enter') { const val = e.target.value.trim(); if(val && !statuses.includes(val)) { handleStatusConfigChange([...statuses, val]); e.target.value = ''; }}}} />
+                                                <button onClick={() => { const el = document.getElementById('newStatus'); const val = el.value.trim(); if(val && !statuses.includes(val)) { handleStatusConfigChange([...statuses, val]); el.value = ''; }}} className="px-6 py-3 bg-slate-800 text-white font-bold rounded-xl text-sm hover:bg-slate-900 transition-colors">추가</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </main>
+
+                    {/* Edit Modal */}
+                    {isEditModalOpen && (
+                        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-y-auto max-h-[90vh] custom-scrollbar animate-slide-up">
+                                <div className="p-6 border-b flex justify-between items-center bg-slate-50">
+                                    <h3 className="font-bold text-lg text-slate-800">방문 기록 수정</h3>
+                                    <button onClick={() => setIsEditModalOpen(false)} className="text-slate-400 hover:text-slate-600 w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 transition-colors"><i className="fa-solid fa-xmark"></i></button>
+                                </div>
+                                <form className="p-6 space-y-5" onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    const {id, ...rest} = editingVisitor;
+                                    await updateDoc(doc(db, VISITORS_COLLECTION, id), rest);
+                                    setIsEditModalOpen(false);
+                                    showAlert("정보가 수정되었습니다.");
+                                }}>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <Input label="방문 업체명" value={editingVisitor.companyName} onChange={v => setEditingVisitor({...editingVisitor, companyName: v})} />
+                                        <Input label="방문자 성함" value={editingVisitor.visitorName} onChange={v => setEditingVisitor({...editingVisitor, visitorName: v})} />
+                                    </div>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <Input label="연락처" value={editingVisitor.contact} onChange={v => setEditingVisitor({...editingVisitor, contact: v})} />
+                                        <Input label="동행인 수" type="number" min="0" value={editingVisitor.companionCount} onChange={v => setEditingVisitor({...editingVisitor, companionCount: v})} />
+                                    </div>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div className="flex flex-col gap-1.5 flex-1">
+                                            <label className="text-xs font-bold text-slate-500 ml-1">방문 목적</label>
+                                            <select className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-brand-500 text-sm transition-all" value={editingVisitor.purpose} onChange={e => setEditingVisitor({...editingVisitor, purpose: e.target.value})}>
+                                                <option value="미팅">미팅</option><option value="납품/설치">납품/설치</option><option value="면접">면접</option><option value="기타">기타</option>
+                                            </select>
+                                        </div>
+                                        <Input label="내부 담당자" value={editingVisitor.hostName} onChange={v => setEditingVisitor({...editingVisitor, hostName: v})} />
+                                    </div>
+                                    {editingVisitor.purpose === '기타' && (
+                                        <Input label="기타 사유" required value={editingVisitor.otherPurpose} onChange={v => setEditingVisitor({...editingVisitor, otherPurpose: v})} />
+                                    )}
+                                    <div className="pt-6 flex gap-3">
+                                        <button type="button" onClick={() => setIsEditModalOpen(false)} className="flex-1 py-3.5 bg-slate-100 text-slate-600 font-bold rounded-xl hover:bg-slate-200 transition-colors">취소</button>
+                                        <button type="submit" className="flex-1 py-3.5 bg-brand-600 text-white font-bold rounded-xl shadow-lg hover:bg-brand-700 transition-colors">저장하기</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const MenuBtn = ({ active, icon, label, onClick }) => (
+            <button onClick={onClick} className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all font-medium text-sm ${active ? 'bg-brand-600 text-white shadow-lg shadow-brand-500/30' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+                <i className={`fa-solid ${icon} text-lg w-6 text-center`}></i>
+                <span>{label}</span>
+            </button>
+        );
+
+        const MobileMenuBtn = ({ active, icon, label, onClick }) => (
+            <button onClick={onClick} className={`flex flex-col items-center justify-center p-2 rounded-lg transition-colors ${active ? 'text-brand-600' : 'text-slate-400'}`}>
+                <i className={`fa-solid ${icon} text-lg mb-1`}></i>
+                <span className="text-[10px] font-medium">{label}</span>
+            </button>
+        );
+
+        const RegisterForm = ({ db, col, statuses, onSuccess, defaultHost }) => {
+            const [data, setData] = useState({ 
+                companyName: '', visitorName: '', contact: '', 
+                purpose: '미팅', otherPurpose: '', companionCount: '0', 
+                visitDate: getLocalISODate(), 
+                visitTime: '10:00', hostName: defaultHost || '' 
+            });
+            const [submitting, setSubmitting] = useState(false);
+            const handleSubmit = async (e) => {
+                e.preventDefault(); setSubmitting(true);
+                try { 
+                    await addDoc(collection(db, col), { ...data, status: statuses[0], createdAt: serverTimestamp() }); 
+                    onSuccess(); 
+                } 
+                catch (e) { console.error(e); } finally { setSubmitting(false); }
+            };
+            return (
+                <form onSubmit={handleSubmit} className="space-y-5">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        <Input label="방문 업체명" required value={data.companyName} onChange={v => setData({...data, companyName: v})} placeholder="(주)업체명" />
+                        <Input label="방문자 성함" required value={data.visitorName} onChange={v => setData({...data, visitorName: v})} placeholder="성함" />
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        <Input label="연락처" required value={data.contact} onChange={v => setData({...data, contact: v})} placeholder="010-0000-0000" />
+                        <Input label="동행인 수 (본인 제외)" type="number" min="0" value={data.companionCount} onChange={v => setData({...data, companionCount: v})} />
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        <Input label="방문 예정일" required type="date" value={data.visitDate} onChange={v => setData({...data, visitDate: v})} />
+                        <Input label="방문 예정 시간" required type="time" value={data.visitTime} onChange={v => setData({...data, visitTime: v})} />
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                        <div className="flex flex-col gap-1.5 flex-1">
+                            <label className="text-xs font-bold text-slate-500 ml-1">방문 목적</label>
+                            <select className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-brand-500 text-sm transition-all" value={data.purpose} onChange={e => setData({...data, purpose: e.target.value})}>
+                                <option value="미팅">미팅</option><option value="납품/설치">납품/설치</option><option value="면접">면접</option><option value="기타">기타</option>
+                            </select>
+                        </div>
+                        {/* Auto-filled Host Name if User Mode */}
+                        <Input label="내부 담당자" required value={data.hostName} onChange={v => setData({...data, hostName: v})} placeholder="담당자 성함" />
+                    </div>
+                    {data.purpose === '기타' && <Input label="기타 사유" required value={data.otherPurpose} onChange={v => setData({...data, otherPurpose: v})} placeholder="구체적인 사유 입력" />}
+                    <button type="submit" disabled={submitting} className="w-full bg-slate-800 text-white font-bold py-4 rounded-2xl shadow-xl hover:bg-slate-900 transition-all transform active:scale-[0.98] mt-4 flex justify-center items-center">
+                        {submitting ? <div className="loader border-t-white"></div> : '방문자 등록 완료'}
+                    </button>
+                </form>
+            );
+        };
+
+        const Input = ({ label, required, type="text", value, onChange, placeholder, min }) => (
+            <div className="flex flex-col gap-1.5 flex-1">
+                <label className="text-xs font-bold text-slate-500 ml-1">{label} {required && <span className="text-red-500">*</span>}</label>
+                <input type={type} required={required} value={value} placeholder={placeholder} min={min} onChange={e => onChange(e.target.value)}
+                    className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-brand-500 text-sm transition-all focus:bg-white w-full" />
+            </div>
+        );
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(
+            <ErrorBoundary>
+                <App />
+            </ErrorBoundary>
+        );
+    </script>
+</body>
+</html>
